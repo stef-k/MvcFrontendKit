@@ -1,0 +1,94 @@
+name: Publish to NuGet
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ github.event.release.tag_name }}
+  SOURCE: https://api.nuget.org/v3/index.json
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Validate release source and versions
+        run: |
+          git merge-base --is-ancestor HEAD origin/main || {
+            echo "::error::Release commit must be on main"
+            exit 1
+          }
+          for project in MvcFrontendKit MvcFrontendKit.Cli; do
+            version=$(dotnet msbuild "src/$project/$project.csproj" -getProperty:PackageVersion)
+            if [[ "$VERSION" != "$version" ]]; then
+              echo "::error::Expected tag $version for $project"
+              exit 1
+            fi
+          done
+      - name: Pack both packages
+        run: |
+          dotnet restore
+          for project in MvcFrontendKit MvcFrontendKit.Cli; do
+            dotnet pack "src/$project" -c Release --no-restore -o artifacts
+            test -f "artifacts/$project.$VERSION.nupkg"
+          done
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-packages
+          path: artifacts/*.nupkg
+          overwrite: true
+
+  publish:
+    needs: pack
+    runs-on: ubuntu-latest
+    environment: nuget
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-packages
+          path: artifacts
+      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
+        id: login
+        with:
+          user: stef-k
+      - name: Publish runtime and CLI
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          for package in MvcFrontendKit MvcFrontendKit.Cli; do
+            dotnet nuget push "artifacts/$package.$VERSION.nupkg" \
+              --source "$SOURCE" --api-key "$NUGET_API_KEY" --skip-duplicate
+          done
+      - name: Verify both versions after NuGet indexing
+        timeout-minutes: 12
+        env:
+          NUGET_PACKAGES: ${{ runner.temp }}/packages
+        run: |
+          dotnet new console -o consumer --no-restore
+          dotnet add consumer package MvcFrontendKit --version "[$VERSION]" --no-restore
+          for attempt in {1..20}; do
+            if dotnet restore consumer --source "$SOURCE" --no-http-cache &&
+               dotnet tool install MvcFrontendKit.Cli --version "$VERSION" \
+                 --tool-path tools --source "$SOURCE" --no-http-cache; then
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::NuGet restore or CLI installation failed for $VERSION"
+          exit 1
