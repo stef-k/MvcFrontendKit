@@ -776,6 +776,8 @@ The debug panel displays:
 
 ## Upgrading
 
+Update both `MvcFrontendKit` and the `MvcFrontendKit.Cli` tool to 1.1.1 or later for the YamlDotNet fix for [GHSA-r5w3-c3gf-w53h](https://github.com/advisories/GHSA-r5w3-c3gf-w53h). Version 1.1.1 uses YamlDotNet 18.1.2. If your application pins YamlDotNet directly, check that pin when upgrading. Existing `frontend.config.yaml` files require no schema changes.
+
 MvcFrontendKit automatically handles most upgrade scenarios. When you update to a new version:
 
 1. **Version marker detection**: The tool writes a `.mvcfrontendkit-version` file to `wwwroot/dist/`. On each build, it checks if the version has changed and automatically performs a clean build if needed.
